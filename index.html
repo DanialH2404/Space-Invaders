@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Space Invaders</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: #111;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            height: 100%;
+        }
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #game-container {
+            text-align: center;
+        }
+        canvas {
+            display: block;
+            background: #000;
+            border: 2px solid #444;
+        }
+        #info {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #ddd;
+        }
+        #info strong {
+            color: #fff;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="1000" height="800"></canvas>
+        <div id="info">
+            Use <strong>Arrow Left</strong> / <strong>Arrow Right</strong> to move and <strong>Space</strong> to shoot. Destroy all invaders before they reach the bottom!
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const width = canvas.width;
+        const height = canvas.height;
+
+        const player = {
+            x: width / 2,
+            y: height - 60,
+            width: 36,
+            height: 18,
+            speed: 2,
+            vx: 0,
+            color: '#32CD32',
+            cooldown: 0,
+            cooldownMax: 32,
+            flashTime: 0
+        };
+
+        const input = {
+            left: false,
+            right: false,
+            shoot: false
+        };
+
+        const playerBullets = [];
+        const enemyBullets = [];
+        const enemies = [];
+        const bunkers = [];
+        let ufo = null;
+        let ufoSpawnTimer = 0;
+        let enemyDirection = 1;
+        let enemySpeed = 3.4;
+        let baseEnemySpeed = 3.4;
+        let initialEnemyCount = 0;
+        let score = 0;
+        let lives = 3;
+        let gameOver = false;
+        let gameWon = false;
+        let moveTimer = 0;
+        let paused = false;
+        let wave = 1;
+
+        function initializeBunkers() {
+            bunkers.length = 0;
+            const bunkerCount = 4;
+            const spacing = width / (bunkerCount + 1);
+            const bunkerY = height - 160;
+            for (let i = 0; i < bunkerCount; i++) {
+                const bunkerX = spacing * (i + 1);
+                const segments = [];
+                for (let by = 0; by < 4; by++) {
+                    for (let bx = 0; bx < 6; bx++) {
+                        segments.push({ x: bunkerX - 35 + bx * 14, y: bunkerY + by * 12, active: true });
+                    }
+                }
+                bunkers.push({ x: bunkerX, y: bunkerY, segments });
+            }
+        }
+
+        function initializeEnemies() {
+            enemies.length = 0;
+            const baseRows = 3;
+            const baseWaveCols = 5;
+            const cols = baseWaveCols + wave;
+            const rows = baseRows + Math.floor(wave / 2);
+            const spacingX = Math.max(60, 100 - wave * 5);
+            const spacingY = 50;
+            const startX = 80;
+            const startY = 40;
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const colors = ['#00ff00', '#ffff00', '#ff6600'];
+                    enemies.push({
+                        x: startX + c * spacingX,
+                        y: startY + r * spacingY,
+                        width: 32,
+                        height: 24,
+                        color: colors[r % 3],
+                        row: r,
+                        col: c,
+                        shootTimer: Math.random() * 250 + 350
+                    });
+                }
+            }
+            enemyDirection = 1;
+            // track initial enemy count for speed scaling
+            initialEnemyCount = enemies.length;
+            enemySpeed = baseEnemySpeed + wave * 0.4;
+        }
+
+        window.addEventListener('keydown', (event) => {
+            if (event.code === 'ArrowLeft') {
+                input.left = true;
+            } else if (event.code === 'ArrowRight') {
+                input.right = true;
+            } else if (event.code === 'Space') {
+                input.shoot = true;
+                event.preventDefault();
+            } else if (event.code === 'KeyP') {
+                paused = !paused;
+            } else if (event.code === 'KeyR' && (gameOver || gameWon)) {
+                if (gameWon) {
+                    wave += 1;
+                    gameWon = false;
+                    playerBullets.length = 0;
+                    enemyBullets.length = 0;
+                    ufo = null;
+                    ufoSpawnTimer = 0;
+                    player.x = width / 2;
+                    player.vx = 0;
+                    player.cooldown = 0;
+                    player.flashTime = 0;
+                    moveTimer = 0;
+                    initializeBunkers();
+                    initializeEnemies();
+                } else {
+                    resetGame();
+                }
+            }
+        });
+
+        window.addEventListener('keyup', (event) => {
+            if (event.code === 'ArrowLeft') {
+                input.left = false;
+            } else if (event.code === 'ArrowRight') {
+                input.right = false;
+            } else if (event.code === 'Space') {
+                input.shoot = false;
+            }
+        });
+
+        function clamp(value, min, max) {
+            return Math.max(min, Math.min(max, value));
+        }
+
+        function playSound(type) {
+            // Placeholder for sound effects
+            // Types: 'shoot', 'enemy_hit', 'enemy_fire', 'game_over', 'level_up'
+        }
+
+        function createEnemy() {
+            const enemyWidth = 34;
+            const enemyHeight = 18;
+            const x = Math.random() * (width - enemyWidth - 20) + 10;
+            const speed = Math.random() * 0.8 + 0.8;
+            enemies.push({ x, y: -enemyHeight, width: enemyWidth, height: enemyHeight, speed, color: '#ff4d4d' });
+        }
+
+        function createPickup() {
+            const size = 14;
+            const x = Math.random() * (width - size - 20) + 10 + size / 2;
+            pickups.push({ x, y: -size, size, speed: 2, color: '#4de2ff' });
+        }
+
+        function shootBullet() {
+            if (player.cooldown > 0) return;
+            playerBullets.push({ x: player.x, y: player.y - 10, width: 4, height: 10, speed: 8, color: '#9cf' });
+            player.cooldown = player.cooldownMax;
+        }
+
+        function enemyShoot(enemyX, enemyY) {
+            enemyBullets.push({ x: enemyX, y: enemyY, width: 4, height: 10, speed: 4, color: '#ff9999' });
+        }
+
+        function resetGame() {
+            playerBullets.length = 0;
+            enemyBullets.length = 0;
+            enemies.length = 0;
+            ufo = null;
+            ufoSpawnTimer = 0;
+            score = 0;
+            lives = 3;
+            gameOver = false;
+            gameWon = false;
+            player.x = width / 2;
+            player.vx = 0;
+            player.cooldown = 0;
+            player.flashTime = 0;
+            moveTimer = 0;
+            initializeBunkers();
+            initializeEnemies();
+        }
+
+        function update() {
+            if (gameOver || gameWon || paused) return;
+
+            if (input.left) {
+                player.vx = -player.speed;
+            } else if (input.right) {
+                player.vx = player.speed;
+            } else {
+                player.vx = 0;
+            }
+            player.x += player.vx;
+            player.x = clamp(player.x, player.width / 2 + 8, width - player.width / 2 - 8);
+
+            if (input.shoot) {
+                shootBullet();
+                playSound('shoot');
+            }
+            if (player.cooldown > 0) {
+                player.cooldown -= 1;
+            }
+            if (player.flashTime > 0) {
+                player.flashTime -= 1;
+            }
+
+            playerBullets.forEach((bullet, index) => {
+                bullet.y -= bullet.speed;
+                if (bullet.y + bullet.height < 0) {
+                    playerBullets.splice(index, 1);
+                }
+            });
+
+            enemyBullets.forEach((bullet, index) => {
+                bullet.y += bullet.speed;
+                if (bullet.y > height) {
+                    enemyBullets.splice(index, 1);
+                    return;
+                }
+
+                let hitBunker = false;
+                for (let b = 0; b < bunkers.length; b++) {
+                    for (let s = bunkers[b].segments.length - 1; s >= 0; s--) {
+                        const seg = bunkers[b].segments[s];
+                        if (seg.active &&
+                            bullet.x > seg.x && bullet.x < seg.x + 12 &&
+                            bullet.y > seg.y && bullet.y < seg.y + 12) {
+                            seg.active = false;
+                            enemyBullets.splice(index, 1);
+                            hitBunker = true;
+                            break;
+                        }
+                    }
+                    if (hitBunker) break;
+                }
+                if (hitBunker) return;
+
+                const dx = Math.abs(bullet.x - player.x);
+                const dy = Math.abs(bullet.y - player.y);
+                if (dx < (player.width / 2 + 2) && dy < (player.height / 2 + 5)) {
+                    enemyBullets.splice(index, 1);
+                    player.flashTime = 12;
+                    lives -= 1;
+                    if (lives <= 0) {
+                        gameOver = true;
+                    }
+                }
+            });
+
+            ufoSpawnTimer += 1;
+            if (ufoSpawnTimer > 900 && !ufo && enemies.length > 0) {
+                ufo = { x: -40, y: 30, width: 40, height: 20, speed: 2 };
+                ufoSpawnTimer = 0;
+            }
+            if (ufo) {
+                ufo.x += ufo.speed;
+                if (ufo.x > width + 40) {
+                    ufo = null;
+                }
+            }
+            moveTimer += 1;
+            if (moveTimer > 18) {
+                let shouldDropRow = false;
+                enemies.forEach((enemy) => {
+                    enemy.x += enemyDirection * enemySpeed;
+                    if (enemy.x <= 20 || enemy.x + enemy.width >= width - 20) {
+                        shouldDropRow = true;
+                    }
+                });
+                if (shouldDropRow) {
+                    enemyDirection *= -1;
+                    enemies.forEach((enemy) => {
+                        enemy.y += 30;
+                        if (enemy.y + enemy.height > height - 170) {
+                            gameOver = true;
+                        }
+                    });
+                }
+                moveTimer = 0;
+            }
+
+            // Enemies: shooting timers
+            for (let ei = enemies.length - 1; ei >= 0; ei--) {
+                const enemy = enemies[ei];
+                enemy.shootTimer -= 1;
+                if (enemy.shootTimer <= 0) {
+                    enemyShoot(enemy.x + enemy.width / 2, enemy.y + enemy.height);
+                    enemy.shootTimer = Math.random() * 250 + 350;
+                }
+            }
+
+            // Player bullets vs enemies (iterate backwards to safely splice)
+            for (let bi = playerBullets.length - 1; bi >= 0; bi--) {
+                const bullet = playerBullets[bi];
+
+                // check enemy collisions
+                for (let ej = enemies.length - 1; ej >= 0; ej--) {
+                    const enemy = enemies[ej];
+                    if (
+                        bullet.x > enemy.x &&
+                        bullet.x < enemy.x + enemy.width &&
+                        bullet.y > enemy.y &&
+                        bullet.y < enemy.y + enemy.height
+                    ) {
+                        playerBullets.splice(bi, 1);
+                        enemies.splice(ej, 1);
+                        score += 10;
+                        playSound('enemy_hit');
+                        // speed up as enemies are cleared
+                        if (initialEnemyCount > 0) {
+                            enemySpeed = baseEnemySpeed + wave * 0.4 + (initialEnemyCount - enemies.length) * 0.05;
+                        }
+                        if (enemies.length === 0) {
+                            gameWon = true;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // UFO collision (safe backwards iteration)
+            if (ufo) {
+                for (let bi = playerBullets.length - 1; bi >= 0; bi--) {
+                    const bullet = playerBullets[bi];
+                    if (ufo && bullet.x > ufo.x && bullet.x < ufo.x + ufo.width &&
+                        bullet.y > ufo.y && bullet.y < ufo.y + ufo.height) {
+                        playerBullets.splice(bi, 1);
+                        score += 50;
+                        ufo = null;
+                        playSound('enemy_hit');
+                        break;
+                    }
+                }
+            }
+        }
+
+        function drawPlayer() {
+            ctx.fillStyle = player.flashTime > 0 ? '#fff' : player.color;
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y - player.height / 2);
+            ctx.lineTo(player.x - player.width / 2, player.y + player.height / 2);
+            ctx.lineTo(player.x + player.width / 2, player.y + player.height / 2);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function drawBullet(bullet) {
+            ctx.fillStyle = bullet.color;
+            ctx.fillRect(bullet.x - bullet.width / 2, bullet.y, bullet.width, bullet.height);
+        }
+
+        function drawEnemy(enemy) {
+            const x = enemy.x;
+            const y = enemy.y;
+            const w = enemy.width;
+            const h = enemy.height;
+
+            ctx.fillStyle = enemy.color;
+
+            if (enemy.row === 0) {
+                // Top row - squid/UFO style (green)
+                ctx.fillRect(x + 4, y + 4, w - 8, 4);
+                ctx.fillRect(x + 2, y + 8, w - 4, 8);
+                ctx.fillRect(x, y + 12, w, 8);
+                ctx.fillRect(x + 4, y + 18, w - 8, 4);
+                // Eyes
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x + 6, y + 10, 3, 3);
+                ctx.fillRect(x + w - 9, y + 10, 3, 3);
+            } else if (enemy.row === 1 || enemy.row === 2) {
+                // Middle rows - crab style (yellow)
+                ctx.fillRect(x, y, w, 6);
+                ctx.fillRect(x + 2, y + 6, w - 4, 8);
+                ctx.fillRect(x + 4, y + 14, w - 8, 6);
+                // Eyes
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x + 5, y + 2, 3, 3);
+                ctx.fillRect(x + w - 8, y + 2, 3, 3);
+                // Legs
+                ctx.fillStyle = enemy.color;
+                ctx.fillRect(x + 2, y + 18, 2, 4);
+                ctx.fillRect(x + w - 4, y + 18, 2, 4);
+            } else {
+                // Bottom rows - octopus style (red/orange)
+                ctx.fillRect(x + 2, y + 2, w - 4, 8);
+                ctx.fillRect(x, y + 10, w, 8);
+                ctx.fillRect(x + 4, y + 18, w - 8, 4);
+                // Eyes
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x + 6, y + 5, 3, 3);
+                ctx.fillRect(x + w - 9, y + 5, 3, 3);
+                // Tentacles
+                ctx.fillStyle = enemy.color;
+                ctx.fillRect(x + 3, y + 18, 2, 4);
+                ctx.fillRect(x + 9, y + 18, 2, 4);
+                ctx.fillRect(x + w - 5, y + 18, 2, 4);
+                ctx.fillRect(x + w - 11, y + 18, 2, 4);
+            }
+        }
+
+        function drawEnemyBullet(bullet) {
+            ctx.fillStyle = bullet.color;
+            ctx.fillRect(bullet.x - bullet.width / 2, bullet.y, bullet.width, bullet.height);
+        }
+
+        function drawBunker(bunker) {
+            for (let seg of bunker.segments) {
+                if (seg.active) {
+                    ctx.fillStyle = '#0f0';
+                    ctx.fillRect(seg.x, seg.y, 12, 12);
+                    ctx.strokeStyle = '#00cc00';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(seg.x, seg.y, 12, 12);
+                }
+            }
+        }
+
+        function drawUFO(ufo) {
+            ctx.fillStyle = '#ff00ff';
+            ctx.beginPath();
+            ctx.ellipse(ufo.x + ufo.width / 2, ufo.y + 8, ufo.width / 2, 8, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillRect(ufo.x + 10, ufo.y + 12, 20, 8);
+            ctx.fillStyle = '#ffff00';
+            ctx.fillRect(ufo.x + 12, ufo.y + 14, 4, 4);
+            ctx.fillRect(ufo.x + 24, ufo.y + 14, 4, 4);
+        }
+
+        function drawText() {
+            ctx.fillStyle = '#fff';
+            ctx.font = '18px Arial';
+            ctx.fillText('Score: ' + score, 14, 28);
+            ctx.fillText('Lives: ' + lives, 14, 52);
+            ctx.fillStyle = '#ffff00';
+            ctx.fillText('Wave: ' + wave, width - 120, 28);
+            if (paused) {
+                ctx.fillStyle = '#f0f';
+                ctx.font = '24px Arial';
+                ctx.fillText('PAUSED', width / 2 - 46, height / 2);
+            }
+            if (gameWon) {
+                ctx.fillStyle = '#00ff00';
+                ctx.font = '28px Arial';
+                ctx.fillText('WAVE ' + wave + ' CLEARED!', width / 2 - 140, height / 2 - 10);
+                ctx.font = '16px Arial';
+                ctx.fillText('Press R for next wave', width / 2 - 95, height / 2 + 20);
+            }
+            if (gameOver && !gameWon) {
+                ctx.fillStyle = '#ff4d4d';
+                ctx.font = '28px Arial';
+                ctx.fillText('GAME OVER', width / 2 - 94, height / 2 - 10);
+                ctx.font = '16px Arial';
+                ctx.fillText('Press R to restart', width / 2 - 82, height / 2 + 20);
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, width, height);
+
+            drawPlayer();
+            playerBullets.forEach(drawBullet);
+            enemyBullets.forEach(drawEnemyBullet);
+            enemies.forEach(drawEnemy);
+            bunkers.forEach(drawBunker);
+            if (ufo) drawUFO(ufo);
+            drawText();
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        initializeBunkers();
+        initializeEnemies();
+        loop();
+    </script>
+</body>
+</html>
