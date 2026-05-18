@@ -20,9 +20,15 @@
         }
         #game-container {
             text-align: center;
+            max-width: 920px;
+            margin: 0 auto;
+            padding: 10px;
         }
         canvas {
             display: block;
+            width: min(100%, 900px);
+            height: auto;
+            max-height: calc(100vh - 120px);
             background: #000;
             border: 2px solid #444;
         }
@@ -38,7 +44,7 @@
 </head>
 <body>
     <div id="game-container">
-        <canvas id="gameCanvas" width="1000" height="800"></canvas>
+        <canvas id="gameCanvas" width="800" height="640"></canvas>
         <div id="info">
             Use <strong>Arrow Left</strong> / <strong>Arrow Right</strong> to move and <strong>Space</strong> to shoot. Destroy all invaders before they reach the bottom!
         </div>
